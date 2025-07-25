@@ -1,0 +1,1280 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sensor Data Recording</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body {
+            padding: 20px;
+        }
+
+        .status-indicator {
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 10px;
+        }
+
+        .status-on {
+            background-color: #28a745;
+        }
+
+        .status-off {
+            background-color: #dc3545;
+        }
+
+        .card {
+            margin-bottom: 20px;
+        }
+
+        #deviceList {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+
+        .visualization-container {
+            width: 100%;
+            height: 300px;
+            border: 1px solid #ddd;
+            margin-top: 20px;
+            position: relative;
+        }
+
+        .device-dot {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        /* Video container styles */
+        #videoContainer {
+            position: relative;
+            width: 100%;
+            margin-bottom: 20px;
+        }
+
+        #webcamVideo {
+            width: 100%;
+            border: 1px solid #ddd;
+            display: block;
+            background-color: #f8f9fa;
+            /* Lighter background for video area */
+        }
+
+        #recordingIndicator {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background-color: #dc3545;
+            display: none;
+        }
+
+        #recordingIndicator.active {
+            display: block;
+            animation: blink 1s infinite;
+        }
+
+        @keyframes blink {
+            0% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.3;
+            }
+
+            100% {
+                opacity: 1;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <h1 class="mb-4">Sensor Data Recording System</h1>
+
+        <div class="row">
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        Recording Control
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <div class="form-group mb-3">
+                                <label for="datasetName" class="form-label">Dataset Name (optional)</label>
+                                <input type="text" class="form-control" id="datasetName"
+                                    placeholder="Enter dataset name">
+                            </div>
+                            <div class="d-flex align-items-center mb-2">
+                                <div id="recordingStatus" class="status-indicator status-off"></div>
+                                <span id="recordingStatusText">Recording: OFF</span>
+                            </div>
+                            <div id="recordingFileName" class="small text-muted"></div>
+                        </div>
+                        <button id="startRecording" class="btn btn-success me-2">Start Recording</button>
+                        <button id="stopRecording" class="btn btn-danger" disabled>Stop Recording</button>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        Connected Devices
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <strong>Device Count: <span id="deviceCount">0</span></strong>
+                        </div>
+                        <div id="deviceList" class="list-group">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        Data Visualization
+                    </div>
+                    <div class="card-body">
+                        <div class="visualization-container" id="visualizationArea">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="col-md-6">
+                <div class="card">
+                    <div class="card-header">
+                        Webcam Control
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <label for="cameraSelect" class="form-label">Select Camera:</label>
+                            <div class="input-group">
+                                <select class="form-select" id="cameraSelect" disabled>
+                                    <option selected>Loading cameras...</option>
+                                </select>
+                                <button class="btn btn-outline-secondary" type="button" id="refreshCameraList"
+                                    title="Refresh Camera List">🔄</button>
+                            </div>
+                        </div>
+
+                        <div id="videoContainer">
+                            <video id="webcamVideo" autoplay muted playsinline></video>
+                            <div id="recordingIndicator"></div>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center mt-2">
+                            <button id="startStopWebcam" class="btn btn-outline-primary" disabled>Start Webcam</button>
+                            <span id="webcamStatus" class="text-muted small">Webcam inactive. Select a camera.</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        Recordings
+                    </div>
+                    <div class="card-body">
+                        <div class="mb-3">
+                            <button id="refreshRecordings" class="btn btn-outline-primary btn-sm">Refresh List</button>
+                        </div>
+                        <div id="recordingsList" class="list-group">
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const socket = io();
+
+            const recordingStatus = document.getElementById('recordingStatus');
+            const recordingStatusText = document.getElementById('recordingStatusText');
+            const recordingFileName = document.getElementById('recordingFileName');
+            const startRecordingBtn = document.getElementById('startRecording');
+            const stopRecordingBtn = document.getElementById('stopRecording');
+            const deviceCountElement = document.getElementById('deviceCount');
+            const deviceListElement = document.getElementById('deviceList');
+            const recordingsListElement = document.getElementById('recordingsList');
+            const refreshRecordingsBtn = document.getElementById('refreshRecordings');
+            const visualizationArea = document.getElementById('visualizationArea');
+            const webcamVideo = document.getElementById('webcamVideo');
+            const startStopWebcamBtn = document.getElementById('startStopWebcam');
+            const recordingIndicator = document.getElementById('recordingIndicator');
+            const webcamStatus = document.getElementById('webcamStatus');
+            const cameraSelect = document.getElementById('cameraSelect');
+            const refreshCameraListBtn = document.getElementById('refreshCameraList');
+
+            const devices = new Map();
+            let deviceColors = {};
+            const colorPalette = [
+                '#FF5733', '#33FF57', '#3357FF', '#F033FF', '#FF33A8',
+                '#33FFF0', '#FFD133', '#8C33FF', '#FF8C33', '#33FFBD',
+                '#FF3333', '#33FF33', '#3333FF', '#FFFF33', '#FF33FF'
+            ];
+
+            // Webcam and MediaRecorder variables
+            let stream = null;
+            let mediaRecorder = null;
+            let recordedChunks = [];
+            let videoStartTime = null;
+            let frameCaptures = [];
+            let isSensorRecording = false;
+            let eventMarkers = []; // Array to track special events like "person on stairs"
+            let isEventListenerActive = false; // Flag to track if keyboard event listener is active
+
+            // Function to add event marker for important events (like person walking onto stairs)
+            function addEventMarker(eventType) {
+                if (!isSensorRecording) return; // Only mark events during active recording
+                
+                if (videoStartTime === null) {
+                    const now = Date.now();
+                    const serverTimeOffset = window.serverTimeOffset || 0;
+                    videoStartTime = now + serverTimeOffset;
+                    console.log(`Late initialization of videoStartTime in event marker: ${videoStartTime}`);
+                }
+                
+                const now = Date.now();
+                const serverTime = now + (window.serverTimeOffset || 0);
+                const relativeMs = videoStartTime ? (serverTime - videoStartTime) : 0;
+                
+                const marker = {
+                    type: eventType,
+                    time: relativeMs,
+                    timestamp: serverTime,
+                    videoFrame: frameCounter > 0 ? frameCounter - 1 : 0 // Reference the last captured frame
+                };
+                
+                eventMarkers.push(marker);
+                
+                // Show visual feedback that event was marked
+                const eventFeedback = document.createElement('div');
+                eventFeedback.textContent = `Event Marked: ${eventType}`;
+                eventFeedback.style.position = 'fixed';
+                eventFeedback.style.bottom = '20px';
+                eventFeedback.style.left = '50%';
+                eventFeedback.style.transform = 'translateX(-50%)';
+                eventFeedback.style.backgroundColor = 'rgba(0,0,0,0.7)';
+                eventFeedback.style.color = 'white';
+                eventFeedback.style.padding = '10px 20px';
+                eventFeedback.style.borderRadius = '5px';
+                eventFeedback.style.zIndex = '1000';
+                
+                document.body.appendChild(eventFeedback);
+                
+                console.log(`Event marked: ${eventType} at ${new Date(serverTime).toISOString()} (relative: ${relativeMs}ms, frame: ${marker.videoFrame})`);
+                
+                // Fade out and remove the feedback element
+                setTimeout(() => {
+                    eventFeedback.style.transition = 'opacity 1s';
+                    eventFeedback.style.opacity = '0';
+                    setTimeout(() => {
+                        document.body.removeChild(eventFeedback);
+                    }, 1000);
+                }, 2000);
+            }
+            
+            // Setup keyboard listener for spacebar event marking
+            function setupEventMarkerKeyListener() {
+                if (isEventListenerActive) return;
+                document.addEventListener('keydown', handleKeydown);
+                isEventListenerActive = true;
+                
+                console.log("Event marker key listener activated - press SPACEBAR to mark 'stairs' event");
+            }
+            
+            function handleKeydown(event) {
+                // Check if spacebar was pressed
+                if (event.code === 'Space' || event.keyCode === 32) {
+                    // Prevent page scrolling from spacebar
+                    event.preventDefault();
+                    
+                    // Mark event for "person on stairs"
+                    addEventMarker('stairs');
+                }
+            }
+            
+            function removeEventMarkerKeyListener() {
+                if (!isEventListenerActive) return;
+                
+                document.removeEventListener('keydown', handleKeydown);
+                isEventListenerActive = false;
+                
+                console.log("Event marker key listener deactivated");
+            }
+
+            async function populateCameraList() {
+                console.log("Populating camera list...");
+                startStopWebcamBtn.disabled = true; // Disable button while loading
+                cameraSelect.disabled = true;
+                cameraSelect.innerHTML = '<option selected>Loading cameras...</option>'; // Reset dropdown
+
+                try {
+                    // Request permission implicitly by enumerating devices
+                    await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+                        .then(tempStream => {
+                            // We got permission, stop the temporary stream immediately
+                            tempStream.getTracks().forEach(track => track.stop());
+                        }).catch(err => {
+                            // Handle potential initial permission denial here if needed,
+                            // but enumerateDevices might still work partially or throw later.
+                            console.warn("Initial getUserMedia check failed, proceeding with enumeration:", err.name, err.message);
+                        });
+
+                    const devices = await navigator.mediaDevices.enumerateDevices();
+                    const videoDevices = devices.filter(device => device.kind === 'videoinput');
+
+                    cameraSelect.innerHTML = '';
+
+                    if (videoDevices.length === 0) {
+                        cameraSelect.innerHTML = '<option selected>No cameras found</option>';
+                        webcamStatus.textContent = "No cameras detected.";
+                        return;
+                    }
+
+                    // Add a default prompt option
+                    const defaultOption = document.createElement('option');
+                    defaultOption.value = "";
+                    defaultOption.text = "-- Select a Camera --";
+                    cameraSelect.appendChild(defaultOption);
+
+
+                    videoDevices.forEach((device, index) => {
+                        const option = document.createElement('option');
+                        option.value = device.deviceId;
+                        // Use label if available, otherwise provide a generic name
+                        option.text = device.label || `Camera ${index + 1}`;
+                        // Add tooltip for longer names or deviceId
+                        option.title = `ID: ${device.deviceId}\nLabel: ${device.label || 'N/A'}`;
+                        cameraSelect.appendChild(option);
+                    });
+
+                    cameraSelect.disabled = false;
+                    startStopWebcamBtn.disabled = false;
+                    webcamStatus.textContent = "Select a camera and click Start.";
+
+                } catch (error) {
+                    console.error("Error enumerating devices:", error);
+                    cameraSelect.innerHTML = '<option selected>Error loading cameras</option>';
+                    webcamStatus.textContent = "Error accessing cameras: " + error.message;
+                }
+            }
+
+            // Initialize webcam stream using the selected device
+            async function startSelectedWebcam() {
+                if (stream) return;
+                const selectedDeviceId = cameraSelect.value;
+                if (!selectedDeviceId) {
+                    alert("Please select a camera from the list.");
+                    return;
+                }
+
+                console.log(`Attempting to start webcam with Device ID: ${selectedDeviceId}`);
+                webcamStatus.textContent = "Starting webcam...";
+                startStopWebcamBtn.disabled = true; // Disable while starting
+                cameraSelect.disabled = true; // Disable dropdown while active
+
+                const constraints = {
+                    video: {
+                        deviceId: { exact: selectedDeviceId },
+                        width: { ideal: 640 },
+                        height: { ideal: 480 }
+                    },
+                    audio: false
+                };
+
+                try {
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+
+                    webcamVideo.srcObject = stream;
+                    await webcamVideo.play(); // Ensure video plays
+
+                    startStopWebcamBtn.textContent = "Stop Webcam";
+                    startStopWebcamBtn.classList.remove('btn-outline-primary');
+                    startStopWebcamBtn.classList.add('btn-outline-danger');
+                    webcamStatus.textContent = `Streaming from: ${cameraSelect.options[cameraSelect.selectedIndex].text}`;
+                    
+                    try {
+                        const response = await fetch('/api/server-time');
+                        const data = await response.json();
+                        if (data && data.systemTime) {
+                            // Calculate the offset between server time and local time
+                            const serverTimeOffset = data.systemTime - Date.now();
+                            console.log(`Server time offset calculated: ${serverTimeOffset}ms (server: ${data.systemTime})`);
+                            
+                            // Store the offset for timestamp synchronization
+                            window.serverTimeOffset = serverTimeOffset;
+                        } else {
+                            console.warn('Invalid server time response:', data);
+                            window.serverTimeOffset = 0; // No offset if server time is invalid
+                        }
+                    } catch (timeError) {
+                        console.error('Error fetching server time:', timeError);
+                        window.serverTimeOffset = 0; // No offset if server time fetch fails
+                        webcamStatus.textContent += " (Time Sync Failed)";
+                    }
+
+                    // If sensor recording is already active, start video recording immediately
+                    if (isSensorRecording) {
+                        const currentFileName = recordingFileName.textContent.replace('File: ', '');
+                        if (currentFileName) {
+                            startVideoRecording(currentFileName);
+                        }
+                    }
+
+                } catch (error) {
+                    console.error("Error accessing selected webcam:", error.name, error.message);
+                    webcamStatus.textContent = "Error: " + error.message;
+                    // Reset UI if failed
+                    stream = null;
+                    webcamVideo.srcObject = null;
+                    startStopWebcamBtn.textContent = "Start Webcam";
+                    startStopWebcamBtn.classList.remove('btn-outline-danger');
+                    startStopWebcamBtn.classList.add('btn-outline-primary');
+                    cameraSelect.disabled = false; // Re-enable dropdown on failure
+                } finally {
+                    // Always re-enable the button unless stream started successfully
+                    if (!stream) {
+                        startStopWebcamBtn.disabled = false;
+                    }
+                }
+            }
+
+            // Stop the webcam stream
+            function stopWebcam() {
+                if (stream) {
+                    // If sensor/video recording is active, stop video recording first
+                    if (mediaRecorder && mediaRecorder.state === 'recording') {
+                        // Need the filename, get it from the UI (might be slightly brittle)
+                        const currentFileName = recordingFileName.textContent.replace(/^(File:|Last recording:)\s*/, '');
+                        if (currentFileName) {
+                            console.log("Stopping video recording as webcam is being stopped...");
+                            stopVideoRecording(currentFileName); // stopVideoRecording handles UI updates like indicator
+                        } else {
+                            console.warn("Could not determine filename to stop video recording.");
+                            // Force stop without saving if filename is missing (less ideal)
+                            if (mediaRecorder) mediaRecorder.stop();
+                            recordingIndicator.classList.remove('active');
+                        }
+                    }
+
+                    stream.getTracks().forEach(track => track.stop());
+                    console.log("Webcam stream stopped.");
+                }
+                webcamVideo.srcObject = null;
+                stream = null;
+                mediaRecorder = null; // Ensure mediaRecorder is reset
+                recordedChunks = [];
+                frameCaptures = [];
+
+                // Reset UI
+                startStopWebcamBtn.textContent = "Start Webcam";
+                startStopWebcamBtn.classList.remove('btn-outline-danger');
+                startStopWebcamBtn.classList.add('btn-outline-primary');
+                startStopWebcamBtn.disabled = false; // Re-enable button
+                cameraSelect.disabled = false; // Re-enable dropdown
+                webcamStatus.textContent = "Webcam inactive. Select a camera.";
+                recordingIndicator.classList.remove('active'); // Ensure indicator is off
+            }
+
+
+            // Start recording video with MP4 format
+            function startVideoRecording(fileName) {
+                if (!stream || !isSensorRecording) {
+                    console.log("Video recording prerequisites not met (Stream:", !!stream, ", Sensor Recording:", isSensorRecording, ")");
+                    return false;
+                }
+                
+                if (mediaRecorder && mediaRecorder.state === 'recording') {
+                    console.warn("Video recording already in progress.");
+                    return true;
+                }
+                
+                if (!fileName || fileName.trim() === '') {
+                    console.error("Cannot start video recording: missing fileName");
+                    return false;
+                }
+
+                console.log(`Starting video recording for file: ${fileName}`);
+
+                try {
+                    recordedChunks = [];
+                    frameCaptures = [];
+                    eventMarkers = []; // Reset event markers when starting new recording
+                    
+                    // Store the current time with server offset
+                    const now = Date.now();
+                    const serverTimeOffset = window.serverTimeOffset || 0;
+                    videoStartTime = now + serverTimeOffset;
+                    console.log(`Starting video recording at localTime=${now}, serverTimeOffset=${serverTimeOffset}, videoStartTime=${videoStartTime}`);
+
+                    // Prioritize MP4 formats first, then fallback to WebM
+                    const mimeTypes = [
+                        'video/mp4',
+                        'video/x-matroska',  // MKV format
+                        'video/webm;codecs=h264',
+                        'video/webm;codecs=vp9',
+                        'video/webm;codecs=vp8',
+                        'video/webm'
+                    ];
+                    
+                    let selectedMimeType = '';
+                    for (const mimeType of mimeTypes) {
+                        if (MediaRecorder.isTypeSupported(mimeType)) {
+                            selectedMimeType = mimeType;
+                            console.log(`Found supported MIME type: ${mimeType}`);
+                            break;
+                        }
+                    }
+                    
+                    if (!selectedMimeType) {
+                        console.warn("No preferred MIME types supported, using default");
+                        selectedMimeType = 'video/webm';
+                    }
+                    
+                    console.log("Using mimeType for recording:", selectedMimeType);
+
+                    // Create MediaRecorder with options for better compatibility
+                    const options = { 
+                        mimeType: selectedMimeType,
+                        videoBitsPerSecond: 2500000 // 2.5 Mbps
+                    };
+                    
+                    mediaRecorder = new MediaRecorder(stream, options);
+
+                    mediaRecorder.ondataavailable = (event) => {
+                        if (event.data && event.data.size > 0) {
+                            recordedChunks.push(event.data);
+                        }
+                    };
+
+                    mediaRecorder.onerror = (event) => {
+                        console.error("MediaRecorder error:", event.error);
+                        webcamStatus.textContent = "Recording error occurred";
+                    };
+
+                    // Use smaller chunks for more reliable processing
+                    mediaRecorder.start(500);
+                    recordingIndicator.classList.add('active');
+                    webcamStatus.textContent = "Recording video... (SPACEBAR = mark stairs event)";
+                    console.log("MediaRecorder started recording");
+
+                    captureFrameTimestamps();
+                    setupEventMarkerKeyListener(); // Activate spacebar event marking
+                    return true;
+                } catch (error) {
+                    console.error("Error starting video recording:", error);
+                    webcamStatus.textContent = `Error: ${error.message}`;
+                    recordingIndicator.classList.remove('active');
+                    return false;
+                }
+            }
+
+            // Stop recording video and upload with MP4 format
+            async function stopVideoRecording(fileName) {
+                if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+                    console.log("Video recording is not active or already stopped.");
+                    recordingIndicator.classList.remove('active');
+                    return false;
+                }
+
+                // Validate fileName before attempting to stop and upload
+                if (!fileName || fileName.trim() === '') {
+                    console.error("Missing or empty fileName parameter for video recording");
+                    webcamStatus.textContent = "Error: Missing recording name";
+                    recordingIndicator.classList.remove('active');
+                    return false;
+                }
+
+                // Clean and sanitize the fileName
+                const safeFileName = fileName.trim();
+                console.log(`Stopping video recording for file: ${safeFileName}`);
+                recordingIndicator.classList.remove('active');
+
+                const stopPromise = new Promise((resolve) => {
+                    mediaRecorder.onstop = async () => {
+                        console.log("MediaRecorder stopped event triggered.");
+                        if (recordedChunks.length === 0) {
+                            console.warn("No video chunks were recorded.");
+                            frameCaptures = [];
+                            resolve(false);
+                            return;
+                        }
+
+                        try {
+                            console.log(`Processing ${recordedChunks.length} video chunks.`);
+                            
+                            // Determine file extension based on MIME type
+                            const mimeType = mediaRecorder.mimeType || 'video/mp4';
+                            const fileExtension = mimeType.includes('mp4') ? 'mp4' : 
+                                                 mimeType.includes('matroska') ? 'mkv' : 'webm';
+                            
+                            console.log(`Using file extension: ${fileExtension} based on MIME type: ${mimeType}`);
+                            
+                            // Create a blob from recorded chunks
+                            const blob = new Blob(recordedChunks, { type: mimeType });
+                            console.log(`Video blob created, size: ${blob.size} bytes`);
+
+                            // Create form data for upload
+                            const formData = new FormData();
+                            
+                            // IMPORTANT: Add fileName first
+                            formData.append('fileName', safeFileName);
+                            console.log(`Added fileName to FormData: "${safeFileName}"`);
+                            
+                            // Create and add timestamps JSON
+                            const timestampsJson = JSON.stringify({
+                                startTime: videoStartTime,          // Start time with server offset applied
+                                serverTimeOffsetUsed: window.serverTimeOffset || 0, // How much was added to local time
+                                localStartTime: videoStartTime - (window.serverTimeOffset || 0), // Local time without server adjustment
+                                frameCount: frameCaptures.length,   // Total number of frames captured
+                                frames: frameCaptures,              // Now with enhanced data per frame
+                                events: eventMarkers               // Add events array to the timestamps
+                            });
+                            formData.append('timestamps', timestampsJson);
+                            console.log(`Added timestamps with ${frameCaptures.length} frames`);
+                            
+                            // Add video start time
+                            formData.append('videoStartTime', videoStartTime.toString());
+                            
+                            // Add MIME type information for server-side processing
+                            formData.append('mimeType', mimeType);
+                            
+                            // Add the video file with appropriate extension
+                            formData.append('video', blob, `recording.${fileExtension}`);
+                            console.log(`Added video blob with extension .${fileExtension}, size: ${blob.size}`);
+                            
+                            // Log all form field keys for debugging
+                            console.log("FormData contains keys:", Array.from(formData.keys()));
+                            
+                            // Use XMLHttpRequest for better control and progress indication
+                            webcamStatus.textContent = "Uploading video...";
+                            
+                            const xhr = new XMLHttpRequest();
+                            xhr.open('POST', '/api/upload-video', true);
+                            
+                            xhr.onload = function() {
+                                if (xhr.status === 200) {
+                                    console.log("Upload successful:", xhr.responseText);
+                                    try {
+                                        const result = JSON.parse(xhr.responseText);
+                                        webcamStatus.textContent = "Video uploaded successfully";
+                                        // Clean up after successful upload
+                                        recordedChunks = [];
+                                        frameCaptures = [];
+                                        resolve(true);
+                                    } catch (e) {
+                                        console.error("Error parsing server response:", e);
+                                        webcamStatus.textContent = "Error: Invalid server response";
+                                        resolve(false);
+                                    }
+                                } else {
+                                    console.error("Upload failed:", xhr.status, xhr.statusText);
+                                    console.error("Response:", xhr.responseText);
+                                    try {
+                                        const errorData = JSON.parse(xhr.responseText);
+                                        webcamStatus.textContent = `Error: ${errorData.message || 'Upload failed'}`;
+                                    } catch (e) {
+                                        webcamStatus.textContent = `Error: Upload failed (${xhr.status})`;
+                                    }
+                                    resolve(false);
+                                }
+                            };
+                            
+                            xhr.onerror = function() {
+                                console.error("Network error during upload");
+                                webcamStatus.textContent = "Error: Network problem during upload";
+                                resolve(false);
+                            };
+                            
+                            xhr.upload.onprogress = function(event) {
+                                if (event.lengthComputable) {
+                                    const percentComplete = Math.round((event.loaded / event.total) * 100);
+                                    webcamStatus.textContent = `Uploading video: ${percentComplete}%`;
+                                }
+                            };
+                            
+                            // Send the FormData
+                            xhr.send(formData);
+                            
+                        } catch (error) {
+                            console.error("Error processing or uploading video:", error);
+                            webcamStatus.textContent = `Error: ${error.message}`;
+                            resolve(false);
+                        } finally {
+                            mediaRecorder = null;
+                        }
+                    };
+
+                    // Stop the recorder
+                    if (mediaRecorder && mediaRecorder.state === 'recording') {
+                        mediaRecorder.stop();
+                    } else {
+                        console.warn("MediaRecorder not in recording state");
+                        mediaRecorder = null;
+                        recordedChunks = [];
+                        frameCaptures = [];
+                        resolve(false);
+                    }
+                });
+
+                return stopPromise;
+            }
+
+            // Capture frame timestamps for synchronization
+            let frameCaptureRequest = null; // Keep track of animation frame request
+            let frameCounter = 0; // Add a frame counter
+
+            function captureFrameTimestamps() {
+                // Only run if sensor recording is active AND media recorder is recording
+                if (!isSensorRecording || !mediaRecorder || mediaRecorder.state !== 'recording') {
+                    if (frameCaptureRequest) {
+                        cancelAnimationFrame(frameCaptureRequest);
+                        frameCaptureRequest = null;
+                        frameCounter = 0; // Reset frame counter when stopping
+                        console.log("Frame timestamp capture stopped.");
+                    }
+                    return;
+                }
+
+                // Ensure videoStartTime is set before capturing timestamps
+                if (videoStartTime === null) {
+                    const now = Date.now();
+                    const serverTimeOffset = window.serverTimeOffset || 0;
+                    videoStartTime = now + serverTimeOffset;
+                    console.log(`Late initialization of videoStartTime: ${videoStartTime} (local: ${now}, offset: ${serverTimeOffset})`);
+                }
+
+                // Get timestamps - both relative and absolute
+                const now = Date.now();
+                const serverTime = now + (window.serverTimeOffset || 0);
+                const relativeMs = serverTime - videoStartTime;
+
+                // Capture timestamps with simplified structure
+                frameCaptures.push({
+                    frame: frameCounter++,          // Sequential frame number
+                    time: relativeMs,               // Milliseconds relative to videoStartTime
+                    timestamp: serverTime           // Single server-time timestamp
+                });
+
+                // Schedule next capture
+                frameCaptureRequest = requestAnimationFrame(captureFrameTimestamps);
+            }
+
+            // Update recording status UI with better fileName handling
+            async function updateRecordingStatus(isRec, fileName = '') {
+                isSensorRecording = isRec;
+                console.log(`Updating Recording Status: isSensorRecording=${isSensorRecording}, fileName=${fileName}`);
+
+                // Make sure fileName is properly sanitized and non-empty
+                const safeFileName = fileName ? fileName.trim() : '';
+
+                if (isSensorRecording) {
+                    recordingStatus.classList.remove('status-off');
+                    recordingStatus.classList.add('status-on');
+                    recordingStatusText.textContent = 'Recording: ON';
+                    recordingFileName.textContent = `File: ${safeFileName}`;
+                    startRecordingBtn.disabled = true;
+                    stopRecordingBtn.disabled = false;
+
+                    // Add instruction about spacebar for event marking
+                    const instructions = document.createElement('div');
+                    instructions.className = 'alert alert-info mt-2';
+                    instructions.innerHTML = '<strong>Press SPACEBAR</strong> to mark when a person walks onto stairs';
+                    
+                    // Insert instructions after recording status
+                    const statusSection = recordingStatus.parentElement.parentElement;
+                    if (statusSection && !document.getElementById('event-instructions')) {
+                        instructions.id = 'event-instructions';
+                        statusSection.appendChild(instructions);
+                    }
+                    
+                    if (stream && safeFileName) {
+                        console.log("Sensor recording started, webcam active: initiating video recording for", safeFileName);
+                        startVideoRecording(safeFileName);
+                    } else {
+                        const reason = !stream ? "webcam inactive" : "missing fileName";
+                        console.log(`Sensor recording started, but video recording not started (${reason})`);
+                    }
+                } else {
+                    recordingStatus.classList.remove('status-on');
+                    recordingStatus.classList.add('status-off');
+                    recordingStatusText.textContent = 'Recording: OFF';
+                    recordingFileName.textContent = safeFileName ? `Last recording: ${safeFileName}` : '';
+                    startRecordingBtn.disabled = false;
+                    stopRecordingBtn.disabled = true;
+
+                    // Remove the instructions when not recording
+                    const instructions = document.getElementById('event-instructions');
+                    if (instructions) {
+                        instructions.remove();
+                    }
+                    
+                    // Deactivate event marker key listener
+                    removeEventMarkerKeyListener();
+                    
+                    // Stop frame capture
+                    if (frameCaptureRequest) {
+                        cancelAnimationFrame(frameCaptureRequest);
+                        frameCaptureRequest = null;
+                        console.log("Frame capture loop cancelled due to recording stop.");
+                    }
+
+                    // Stop video recording if active
+                    if (mediaRecorder && mediaRecorder.state === 'recording') {
+                        console.log("Sensor recording stopped: stopping video recording.");
+                        const lastFileName = safeFileName || recordingFileName.textContent.replace(/^(File:|Last recording:)\s*/, '').trim();
+                        
+                        if (lastFileName) {
+                            console.log("Using fileName for video upload:", lastFileName);
+                            await stopVideoRecording(lastFileName);
+                        } else {
+                            console.error("Cannot stop video recording: missing fileName");
+                            if (mediaRecorder) mediaRecorder.stop();
+                            recordingIndicator.classList.remove('active');
+                        }
+                    } else {
+                        console.log("Sensor recording stopped, no active video recording to stop");
+                        recordingIndicator.classList.remove('active');
+                    }
+                }
+            }
+
+            // Update device list UI
+            function updateDeviceList() {
+                deviceListElement.innerHTML = '';
+                if (devices.size === 0) {
+                    deviceListElement.innerHTML = '<div class="list-group-item text-muted">No devices connected</div>';
+                    return;
+                }
+
+                // Convert devices map to array and sort numerically by ID
+                const deviceArray = Array.from(devices.values());
+                deviceArray.sort((a, b) => {
+                    // Sort by device ID numerically (assumes IDs are numbers)
+                    return parseInt(a.id) - parseInt(b.id);
+                });
+
+                // Display devices in sorted order
+                deviceArray.forEach(device => {
+                    const id = device.id;
+                    
+                    const deviceItem = document.createElement('div');
+                    deviceItem.className = 'list-group-item d-flex justify-content-between align-items-center';
+
+                    const colorIndicator = document.createElement('span');
+                    colorIndicator.className = 'status-indicator';
+                    colorIndicator.style.backgroundColor = deviceColors[id] || '#ccc'; // Assign color if needed
+
+                    const textContainer = document.createElement('div');
+                    textContainer.style.flexGrow = '1'; // Allow text to take space
+                    textContainer.style.marginLeft = '10px'; // Add space after color dot
+                    
+                    textContainer.appendChild(colorIndicator);
+                    
+                    // Simply show "Device: ID #"
+                    textContainer.appendChild(document.createTextNode(`Sensor Node ${id}`));
+
+                    deviceItem.appendChild(textContainer);
+
+                    const lastSeenSpan = document.createElement('span');
+                    lastSeenSpan.className = 'badge bg-secondary rounded-pill'; // Use rounded-pill for modern look
+                    const secondsAgo = Math.floor((Date.now() - device.lastSeen) / 1000);
+                    lastSeenSpan.textContent = `${secondsAgo}s ago`;
+                    // Add tooltip for exact time
+                    lastSeenSpan.title = `Last seen: ${new Date(device.lastSeen).toLocaleTimeString()}`;
+                    deviceItem.appendChild(lastSeenSpan);
+
+                    deviceListElement.appendChild(deviceItem);
+                });
+            }
+
+            // Fetch and display recordings
+            function fetchRecordings() {
+                console.log("Fetching recordings list...");
+                fetch('/api/recordings')
+                    .then(response => {
+                        if (!response.ok) {
+                            throw new Error(`HTTP error! status: ${response.status}`);
+                        }
+                        return response.json();
+                    })
+                    .then(data => {
+                        recordingsListElement.innerHTML = '';
+                        if (!data || !Array.isArray(data.recordings)) {
+                            console.error("Invalid data received for recordings:", data);
+                            recordingsListElement.innerHTML = '<div class="list-group-item text-danger">Error: Invalid data format</div>';
+                            return;
+                        }
+                        if (data.recordings.length === 0) {
+                            recordingsListElement.innerHTML = '<div class="list-group-item text-muted">No recordings found</div>';
+                            return;
+                        }
+
+                        // Sort recordings, potentially newest first (optional)
+                        data.recordings.sort().reverse(); // Simple alphabetical sort reverse
+
+                        data.recordings.forEach(recording => {
+                            const recordingItem = document.createElement('div'); // Use div, not 'a' initially
+                            recordingItem.className = 'list-group-item d-flex justify-content-between align-items-center';
+
+                            const nameSpan = document.createElement('span');
+                            nameSpan.textContent = recording;
+                            nameSpan.style.marginRight = '10px'; // Space before button
+                            recordingItem.appendChild(nameSpan);
+
+                            const downloadBtn = document.createElement('a'); // Use 'a' for the button/link
+                            downloadBtn.className = 'btn btn-sm btn-outline-primary';
+                            downloadBtn.textContent = 'Download';
+                            downloadBtn.href = `/api/download/${encodeURIComponent(recording)}`; // Ensure filename is encoded
+                            downloadBtn.setAttribute('download', recording); // Suggest filename to browser
+                            /* // Alternative: JS download trigger (less direct)
+                            downloadBtn.onclick = (e) => {
+                                e.preventDefault();
+                                window.location.href = `/api/download/${encodeURIComponent(recording)}`;
+                            };
+                            */
+
+                            recordingItem.appendChild(downloadBtn);
+                            recordingsListElement.appendChild(recordingItem);
+                        });
+                    })
+                    .catch(error => {
+                        console.error('Error fetching recordings:', error);
+                        recordingsListElement.innerHTML = `<div class="list-group-item text-danger">Error loading recordings: ${error.message}</div>`;
+                    });
+            }
+
+            // Create or update device visualization
+            function updateDeviceVisualization(deviceId, data) {
+                if (!data || typeof data.ax === 'undefined' || typeof data.ay === 'undefined') {
+                    // console.warn(`Incomplete or invalid data for device ${deviceId}`, data);
+                    return; // Skip if data is missing essential fields
+                }
+
+                if (!deviceColors[deviceId]) {
+                    // Assign a color to this device
+                    const colorIndex = Object.keys(deviceColors).length % colorPalette.length;
+                    deviceColors[deviceId] = colorPalette[colorIndex];
+                    // Force update the device list to show the new color immediately
+                    updateDeviceList();
+                }
+
+                let deviceDot = document.getElementById(`device-${deviceId}`);
+                if (!deviceDot) {
+                    deviceDot = document.createElement('div');
+                    deviceDot.id = `device-${deviceId}`;
+                    deviceDot.className = 'device-dot';
+                    deviceDot.style.backgroundColor = deviceColors[deviceId];
+                    // Add tooltip to dot showing device ID
+                    deviceDot.title = `Device ID: ${deviceId}`;
+                    visualizationArea.appendChild(deviceDot);
+                }
+
+                // Use accelerometer data to position the dot
+                // Assuming accelerometer range is roughly -4g to +4g (total 8g span)
+                const range = 8; // Total expected g-range (+/- 4g)
+                const offset = 4; // To shift the range center from 0 to 4
+
+                // Normalize values to fit within visualization area
+                const containerWidth = visualizationArea.clientWidth;
+                const containerHeight = visualizationArea.clientHeight;
+
+                // Prevent division by zero if container size is zero
+                if (containerWidth === 0 || containerHeight === 0) return;
+
+                // Map accelerometer values to container dimensions with clamping
+                const dotRadius = 5; // Half the dot width (10px / 2) to keep it fully visible
+                // Normalize: ((value + offset) / range) gives 0 to 1
+                // Scale: Multiply by container dimension
+                // Clamp: Ensure it stays within bounds (dotRadius to size - dotRadius)
+                const x = Math.min(
+                    Math.max(((data.ax + offset) / range) * containerWidth, dotRadius),
+                    containerWidth - dotRadius
+                );
+                const y = Math.min(
+                    Math.max(((data.ay + offset) / range) * containerHeight, dotRadius),
+                    containerHeight - dotRadius
+                );
+
+                // Basic check for NaN or invalid numbers before applying style
+                if (isNaN(x) || isNaN(y)) {
+                    // console.warn(`Invalid coordinates calculated for ${deviceId}: x=${x}, y=${y}`, data);
+                    // Optionally hide or reset position if calculation fails
+                    deviceDot.style.display = 'none';
+                    return;
+                } else {
+                    deviceDot.style.display = 'block'; // Ensure it's visible if previously hidden
+                }
+
+
+                deviceDot.style.left = `${x}px`;
+                deviceDot.style.top = `${y}px`;
+                // Update tooltip with current accel data (optional)
+                // deviceDot.title = `Device ID: ${deviceId}\nax: ${data.ax.toFixed(2)}, ay: ${data.ay.toFixed(2)}`;
+            }
+
+            // Update interval timer for device list refresh
+            let deviceListUpdateInterval = null;
+
+
+            // Socket.IO event handlers
+            socket.on('connect', () => {
+                console.log("Socket.IO connected:", socket.id);
+                // Re-fetch status on connect/reconnect
+                fetchInitialStatus();
+                fetchRecordings();
+                populateCameraList(); // Re-populate camera list on connection
+            });
+
+            socket.on('disconnect', (reason) => {
+                console.warn("Socket.IO disconnected:", reason);
+                // Optionally clear device list or show disconnected status
+                // deviceListElement.innerHTML = '<div class="list-group-item text-warning">Disconnected from server</div>';
+                if (deviceListUpdateInterval) {
+                    clearInterval(deviceListUpdateInterval);
+                    deviceListUpdateInterval = null;
+                }
+            });
+
+            socket.on('connect_error', (error) => {
+                console.error("Socket.IO connection error:", error);
+                // Show error status
+                deviceListElement.innerHTML = '<div class="list-group-item text-danger">Connection Error</div>';
+            });
+
+
+            socket.on('recordingStatus', function (data) {
+                console.log("Received recordingStatus event:", data);
+                updateRecordingStatus(data.isRecording, data.fileName);
+            });
+
+            socket.on('deviceCount', function (count) {
+                deviceCountElement.textContent = count;
+                // If count is 0, clear the device list explicitly
+                if (count === 0) {
+                    devices.clear(); // Clear our internal map
+                    visualizationArea.innerHTML = ''; // Clear visualization dots
+                    deviceColors = {}; // Reset colors
+                    updateDeviceList(); // Update UI to show empty list
+                    if (deviceListUpdateInterval) {
+                        clearInterval(deviceListUpdateInterval);
+                        deviceListUpdateInterval = null;
+                    }
+                }
+            });
+
+            socket.on('deviceDisconnected', function (deviceId) {
+                console.log(`Device ${deviceId} disconnected`);
+                if (devices.has(deviceId)) {
+                    devices.delete(deviceId);
+                    // Remove visualization dot
+                    const deviceDot = document.getElementById(`device-${deviceId}`);
+                    if (deviceDot) {
+                        deviceDot.remove();
+                    }
+                    // Remove color mapping
+                    delete deviceColors[deviceId];
+                    // Update the list immediately
+                    updateDeviceList();
+                }
+                deviceCountElement.textContent = devices.size; // Update count based on map size
+            });
+
+            // Add handler for deviceList events
+            socket.on('deviceList', function (deviceList) {
+                console.log("Received updated device list:", deviceList);
+                
+                // Update our internal tracking with the server-provided order
+                deviceList.forEach(device => {
+                    if (device && device.id) {
+                        // Store device with display order
+                        devices.set(device.id, {
+                            ...device,
+                            lastSeen: device.lastSeen || Date.now()
+                        });
+                        
+                        // Assign color if needed
+                        if (!deviceColors[device.id]) {
+                            const colorIndex = Object.keys(deviceColors).length % colorPalette.length;
+                            deviceColors[device.id] = colorPalette[colorIndex];
+                        }
+                    }
+                });
+                
+                // Update UI with sorted devices
+                updateDeviceList();
+            });
+
+            socket.on('sensorData', function (data) {
+                if (!data || !data.id) return; // Ignore invalid data
+
+                // Update device in our tracking map without worrying about display order
+                let isNewDevice = !devices.has(data.id);
+                devices.set(data.id, {
+                    id: data.id,
+                    lastSeen: Date.now(),
+                    data: data // Store latest full data object
+                });
+
+                // Update visualization
+                updateDeviceVisualization(data.id, data);
+
+                // If it's a new device, update the list immediately
+                if (isNewDevice) {
+                    deviceCountElement.textContent = devices.size; // Update count
+                    updateDeviceList();
+                }
+
+                // Start or ensure the interval timer for updating 'last seen' is running
+                if (!deviceListUpdateInterval && devices.size > 0) {
+                    updateDeviceList(); // Immediate update for the first data point
+                    deviceListUpdateInterval = setInterval(updateDeviceList, 1000); // Update every second
+                    console.log("Device list update interval started.");
+                } else if (deviceListUpdateInterval && devices.size === 0) {
+                    // Stop interval if no devices are left (might be handled by deviceCount 0 as well)
+                    clearInterval(deviceListUpdateInterval);
+                    deviceListUpdateInterval = null;
+                    console.log("Device list update interval stopped.");
+                }
+            });
+
+            // Button event handlers
+
+            // --- NEW: Handle Start/Stop Webcam Button ---
+            startStopWebcamBtn.addEventListener('click', function () {
+                if (stream) {
+                    stopWebcam();
+                } else {
+                    startSelectedWebcam();
+                }
+            });
+
+            // --- NEW: Handle Refresh Camera List Button ---
+            refreshCameraListBtn.addEventListener('click', populateCameraList);
+
+            // --- Start Sensor Recording ---
+            startRecordingBtn.addEventListener('click', function () {
+                const datasetName = document.getElementById('datasetName').value.trim();
+                console.log("Requesting to start sensor recording...");
+
+                fetch('/api/start-recording', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ datasetName: datasetName || null })
+                })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            console.log('Server confirmed sensor recording started:', data.fileName);
+                            // The 'recordingStatus' socket event should handle the UI update
+                        } else {
+                            console.error('Failed to start sensor recording:', data.message);
+                            alert(`Failed to start recording: ${data.message}`); // Show error to user
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error sending start-recording request:', error);
+                        alert(`Error starting recording: ${error.message}`);
+                    });
+            });
+
+            // --- Stop Sensor Recording ---
+            stopRecordingBtn.addEventListener('click', function () {
+                console.log("Requesting to stop sensor recording...");
+                fetch('/api/stop-recording', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    }
+                })
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.success) {
+                            console.log('Server confirmed sensor recording stopped:', data.fileName);
+                            // The 'recordingStatus' socket event should handle the UI update
+                            // Refresh recordings list *after* stopping successfully
+                            fetchRecordings();
+                        } else {
+                            console.error('Failed to stop sensor recording:', data.message);
+                            alert(`Failed to stop recording: ${data.message}`);
+                        }
+                    })
+                    .catch(error => {
+                        console.error('Error sending stop-recording request:', error);
+                        alert(`Error stopping recording: ${error.message}`);
+                    });
+            });
+
+            // --- Refresh Recordings List ---
+            refreshRecordingsBtn.addEventListener('click', fetchRecordings);
+
+            // --- Initial Setup Function ---
+            function fetchInitialStatus() {
+                console.log("Fetching initial server status...");
+                fetch('/api/status')
+                    .then(response => response.json())
+                    .then(data => {
+                        console.log("Initial status received:", data);
+                        // Update sensor recording status first
+                        isSensorRecording = data.isRecording; // Set initial state
+                        updateRecordingStatus(data.isRecording, data.recordingFileName);
+
+                        // Initial device count and list
+                        deviceCountElement.textContent = data.deviceCount || 0;
+                        devices.clear(); // Clear any previous state
+                        visualizationArea.innerHTML = ''; // Clear dots
+                        deviceColors = {}; // Reset colors
+                        (data.devices || []).forEach(device => {
+                            if (device && device.id) {
+                                devices.set(device.id, {
+                                    ...device, // Spread existing device info
+                                    lastSeen: device.lastSeen || Date.now() // Use provided or current time
+                                });
+                                // Pre-populate visualization if data exists
+                                if (device.data) {
+                                    updateDeviceVisualization(device.id, device.data);
+                                }
+                            }
+                        });
+                        updateDeviceList(); // Update UI
+
+                        // Start interval timer if devices exist
+                        if (devices.size > 0 && !deviceListUpdateInterval) {
+                            deviceListUpdateInterval = setInterval(updateDeviceList, 1000);
+                            console.log("Device list update interval started on initial load.");
+                        }
+
+                    })
+                    .catch(error => {
+                        console.error('Error fetching initial status:', error);
+                        // Display error in relevant UI parts
+                        recordingStatusText.textContent = "Error loading status";
+                        deviceCountElement.textContent = 'N/A';
+                        deviceListElement.innerHTML = '<div class="list-group-item text-danger">Error fetching status</div>';
+                    });
+            }
+
+            // --- Initial Calls ---
+            fetchInitialStatus(); // Fetch status when page loads
+            fetchRecordings();    // Fetch recordings when page loads
+            populateCameraList(); // Populate camera list when page loads
+
+        });
+    </script>
+</body>
+
+</html>
